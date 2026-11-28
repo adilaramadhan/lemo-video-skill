@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Horor Nusantara — demo</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #stage { width: 1080px; height: 1920px; transform-origin: top left; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" width="1080" height="1920"></canvas></div>
+<script type="module">
+import * as E from './engine.js';
+
+const cv = document.getElementById('c');
+const g = cv.getContext('2d');
+const stage = document.getElementById('stage');
+
+function fit() {
+  const s = Math.min(innerWidth / 1080, innerHeight / 1920);
+  stage.style.transform = `scale(${s})`;
+}
+addEventListener('resize', fit); fit();
+
+window.DUR = 26;
+
+// ---- story timeline (26 s, three beats + blackout) -------------------------
+const T = {
+  approach: [0, 9],       // walking toward the house, window lit, fog
+  corridor: [9, 18],      // interior, push toward the ajar door
+  presence: [18, 24],     // the figure appears at the end of the corridor
+  blackoutEnd: [24, 26],
+};
+
+// fear curve: 0 -> 1, steps up with each beat
+const fearAt = (t) => t < T.corridor[0] ? 0.15
+  : t < T.presence[0] ? 0.45
+  : t < T.blackoutEnd[0] ? 1.0
+  : 0.2;
+
+window.render = (t) => {
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  const fear = fearAt(t);
+  const cam = E.handheld(t, fear);
+  const inCorridor = t >= T.corridor[0];
+
+  // --- exterior beat
+  if (!inCorridor) {
+    const walk = E.seg(t, 0, 8.5);                    // approaching the house
+    g.save();
+    g.translate(E.W / 2 + cam.dx * 1.2, E.H * 0.5 + cam.dy * 1.2);
+    g.rotate(cam.roll);
+    g.translate(-E.W / 2, -E.H * 0.5);
+    g.translate(0, walk * 60);
+
+    E.sky(g, t);
+    const lightFlick = 0.8 + 0.2 * E.vnoise(t * 2.2, 31);
+
+    E.house(g, E.W * 0.5, 1150 + walk * 240, 780 + walk * 160, 560 + walk * 130,
+            (0.75 + 0.25 * walk) * lightFlick, t);
+    E.banyan(g, E.W * 0.12, 1230 + walk * 260, 0.86 + walk * 0.28, t, 3);
+    E.banyan(g, E.W * 0.96, 1210 + walk * 250, 0.7 + walk * 0.22, t, 8);
+    E.powerLine(g, [E.W * 0.2, E.W * 0.66], 330 + walk * 90, 60);
+    E.fog(g, t, 1.05 + walk * 0.5, 1250 + walk * 240);
+
+    E.post(g, t, 0.085, 0.7);
+    g.restore();
+
+    // title, only in the first seconds
+    if (t < 5.4) {
+      const a = t < 1.0 ? E.seg(t, 0, 1.0) : t > 4.6 ? 1 - E.seg(t, 4.6, 5.4) : 1;
+      g.save();
+      g.globalAlpha = a;
+      g.fillStyle = '#dde5dd';
+      g.font = '300 68px Georgia, serif';
+      g.shadowColor = 'rgba(0,0,0,0.85)';
+      g.shadowBlur = 10;
+      g.textAlign = 'center';
+      g.fillText('Rumah Nomor Tiga', E.W / 2, E.H * 0.82);
+      g.font = '300 30px Georgia, serif';
+      g.fillStyle = '#5c665f';
+      g.fillText('sebuah cerita pendek', E.W / 2, E.H * 0.86);
+      g.restore();
+    }
+    return;
+  }
+
+  // --- interior beats
+  const ct = t - T.corridor[0];
+  const push = E.seg(ct, 0, 13) * 1.0;                // continuous slow push
+  const appear = E.seg(ct, 8.2, 9.6);                 // the figure fades in, slowly
+  const doorOpen = E.seg(ct, 0, 2.5) * 0.85;          // door already ajar, opens wider
+  const doorLit = 0.55 * (1 - appear * 0.75) + 0.12;  // presence eats the light
+
+  g.save();
+  g.translate(cam.dx, cam.dy);
+  g.rotate(cam.roll * 1.6);
+
+  E.corridor(g, t, push, doorLit, doorOpen);
+
+  // the figure at the far end, standing in the doorway's light
+  if (appear > 0.001) {
+    const fh = (430 + push * 300) * 0.92;
+    const sway = Math.sin(t * 0.7) * 6 + E.vnoise(t * 0.9, 13) * 5;
+    const flut = 1 + fear * 0.8;
+    E.figure(g, E.W * 0.5 + push * 8, E.H * 0.46 + 40 + push * 40 + fh * 0.5, fh,
+             appear * (0.86 + 0.14 * Math.sin(t * 5.5)), sway, t, flut);
+  }
+
+  E.post(g, t, 0.075 + fear * 0.03, 0.78 + fear * 0.08);
+  g.restore();
+
+  // subtitle, one line, held long enough
+  if (ct > 10.2 && ct < 16.5) {
+    const a = E.seg(ct, 10.2, 10.9) * (1 - E.seg(ct, 15.8, 16.5));
+    g.save();
+    g.globalAlpha = a;
+    g.fillStyle = '#dfe6de';
+    g.font = '300 56px Georgia, serif';
+    g.textAlign = 'center';
+    g.shadowColor = 'rgba(0,0,0,0.9)';
+    g.shadowBlur = 14;
+    g.fillText('pintu itu terbuka sendiri', E.W / 2, E.H * 0.88);
+    g.shadowBlur = 0;
+    g.restore();
+  }
+
+  E.blackout(g, E.seg(t, 24, 24.6) - E.seg(t, 25.6, 26));
+  if (t > 24.6 && t < 25.6) {
+    g.fillStyle = '#8e978f';
+    g.font = '300 40px Georgia, serif';
+    g.textAlign = 'center';
+    g.globalAlpha = 0.85;
+    g.fillText('ia masih di sana', E.W / 2, E.H * 0.5);
+    g.globalAlpha = 1;
+  }
+};
+
+window.TEXTS = (t) => {
+  const out = [];
+  if (t < 5.4) out.push({ id: 'title', text: 'Rumah Nomor Tiga', x0: 240, y0: 1520, x1: 840, y1: 1600, pass: true });
+  if (t >= T.corridor[0] + 10.2 && t < T.corridor[0] + 16.5)
+    out.push({ id: 'sub1', text: 'pintu itu terbuka sendiri', x0: 200, y0: 1640, x1: 880, y1: 1700, pass: true });
+  return out;
+};
+
+window.READY = true;
+</script>
+</body>
+</html>
